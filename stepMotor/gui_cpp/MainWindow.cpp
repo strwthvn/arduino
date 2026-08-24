@@ -26,31 +26,29 @@ const QStringList kSpinnerFrames = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "�
 constexpr quint16 kBoardVendorId = 0x1A86;
 constexpr quint16 kBoardProductId = 0x7523;
 
-// Уровень ползунка (1..10, "медленно"->"быстро") в задержку между полушагами, мс.
-constexpr int kSpeedLevels[10] = {15, 12, 10, 8, 6, 5, 4, 3, 2, 1};
-constexpr int kDefaultSpeedLevel = 8;  // соответствует kSpeedLevels[7] == 3, прежнее значение по умолчанию
+// Half-шагов на один оборот выходного вала 28BYJ-48 (редуктор 64:1) — см. stepMotor/doc/info.md.
+constexpr int kStepsPerRevolution = 4096;
+constexpr double kMinRpm = 1.0;
+constexpr double kMaxRpm = 14.65;  // соответствует минимальной задержке прошивки в 1 мс/полушаг
+constexpr int kDefaultDelayMs = 3;
+constexpr double kRpmSliderScale = 100.0;  // ползунок хранит об/мин * 100 (сотые доли)
 
-int levelToDelayMs(int level) {
-    return kSpeedLevels[qBound(1, level, 10) - 1];
+int rpmToDelayMs(double rpm) {
+    const double clamped = qBound(kMinRpm, rpm, kMaxRpm);
+    const double delayMs = 60000.0 / (clamped * kStepsPerRevolution);
+    return qBound(1, qRound(delayMs), 1000);
 }
 
-int delayMsToNearestLevel(int delayMs) {
-    int bestLevel = 1;
-    int bestDiff = INT_MAX;
-    for (int level = 1; level <= 10; ++level) {
-        const int diff = qAbs(kSpeedLevels[level - 1] - delayMs);
-        if (diff < bestDiff) {
-            bestDiff = diff;
-            bestLevel = level;
-        }
-    }
-    return bestLevel;
+double delayMsToRpm(int delayMs) {
+    return 60000.0 / (qMax(1, delayMs) * static_cast<double>(kStepsPerRevolution));
 }
 
-QString wordForLevel(int level) {
-    if (level <= 3) return "Медленно";
-    if (level <= 7) return "Средне";
-    return "Быстро";
+int rpmToSliderValue(double rpm) {
+    return qRound(rpm * kRpmSliderScale);
+}
+
+double sliderValueToRpm(int value) {
+    return value / kRpmSliderScale;
 }
 }  // namespace
 
@@ -120,24 +118,27 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
     auto *speedBox = new QGroupBox("Скорость", central);
     auto *speedLayout = new QVBoxLayout(speedBox);
-    m_speedWordLabel = new QLabel(speedBox);
-    m_speedWordLabel->setAlignment(Qt::AlignCenter);
+    m_speedValueLabel = new QLabel(speedBox);
+    m_speedValueLabel->setAlignment(Qt::AlignCenter);
     m_speedSlider = new QSlider(Qt::Horizontal, speedBox);
-    m_speedSlider->setRange(1, 10);
-    m_speedSlider->setValue(kDefaultSpeedLevel);
+    m_speedSlider->setRange(rpmToSliderValue(kMinRpm), rpmToSliderValue(kMaxRpm));
+    const int defaultSliderValue = qBound(m_speedSlider->minimum(),
+                                           rpmToSliderValue(delayMsToRpm(kDefaultDelayMs)),
+                                           m_speedSlider->maximum());
+    m_speedSlider->setValue(defaultSliderValue);
     m_speedSlider->setTickPosition(QSlider::TicksBelow);
-    m_speedSlider->setTickInterval(1);
+    m_speedSlider->setTickInterval(rpmToSliderValue(1.0) - rpmToSliderValue(0.0));  // риска раз в 1 об/мин
     connect(m_speedSlider, &QSlider::valueChanged, this, &MainWindow::onSpeedSliderMoved);
     connect(m_speedSlider, &QSlider::sliderReleased, this, &MainWindow::onSpeedSliderReleased);
     auto *speedEndsRow = new QHBoxLayout();
-    speedEndsRow->addWidget(new QLabel("Медленно", speedBox));
+    speedEndsRow->addWidget(new QLabel(QString("%1 об/мин").arg(kMinRpm, 0, 'f', 2), speedBox));
     speedEndsRow->addStretch(1);
-    speedEndsRow->addWidget(new QLabel("Быстро", speedBox));
-    speedLayout->addWidget(m_speedWordLabel);
+    speedEndsRow->addWidget(new QLabel(QString("%1 об/мин").arg(kMaxRpm, 0, 'f', 2), speedBox));
+    speedLayout->addWidget(m_speedValueLabel);
     speedLayout->addWidget(m_speedSlider);
     speedLayout->addLayout(speedEndsRow);
     layout->addWidget(speedBox);
-    onSpeedSliderMoved(kDefaultSpeedLevel);
+    onSpeedSliderMoved(defaultSliderValue);
 
     m_detailsToggle = new QToolButton(central);
     m_detailsToggle->setText("Подробности");
@@ -154,7 +155,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     advancedRow->addWidget(new QLabel("Точная задержка между полушагами (мс):", m_detailsPanel));
     m_speedSpinAdvanced = new QSpinBox(m_detailsPanel);
     m_speedSpinAdvanced->setRange(1, 1000);
-    m_speedSpinAdvanced->setValue(levelToDelayMs(kDefaultSpeedLevel));
+    m_speedSpinAdvanced->setValue(kDefaultDelayMs);
     connect(m_speedSpinAdvanced, &QSpinBox::editingFinished, this, &MainWindow::onAdvancedSpeedEdited);
     advancedRow->addWidget(m_speedSpinAdvanced);
     detailsLayout->addLayout(advancedRow);
@@ -284,7 +285,7 @@ void MainWindow::onReadyTimeout() {
         m_statusLabel->setText(QString("Подключено: %1 (нет READY)").arg(m_serial->portName()));
         log("Не получили READY от платы за 5 секунд, включаю управление принудительно");
         setConnectedUi(true);
-        applySpeedMs(levelToDelayMs(m_speedSlider->value()), false);
+        applySpeedMs(rpmToDelayMs(sliderValueToRpm(m_speedSlider->value())), false);
     }
 }
 
@@ -344,12 +345,12 @@ void MainWindow::onSpinnerTick() {
     ++m_spinnerFrame;
 }
 
-void MainWindow::onSpeedSliderMoved(int level) {
-    m_speedWordLabel->setText(QString("%1 (уровень %2/10)").arg(wordForLevel(level)).arg(level));
+void MainWindow::onSpeedSliderMoved(int rawValue) {
+    m_speedValueLabel->setText(QString("%1 об/мин").arg(sliderValueToRpm(rawValue), 0, 'f', 2));
 }
 
 void MainWindow::onSpeedSliderReleased() {
-    applySpeedMs(levelToDelayMs(m_speedSlider->value()), false);
+    applySpeedMs(rpmToDelayMs(sliderValueToRpm(m_speedSlider->value())), false);
 }
 
 void MainWindow::onAdvancedSpeedEdited() {
@@ -359,9 +360,11 @@ void MainWindow::onAdvancedSpeedEdited() {
 void MainWindow::applySpeedMs(int delayMs, bool syncSlider) {
     if (syncSlider) {
         const QSignalBlocker blocker(m_speedSlider);
-        const int level = delayMsToNearestLevel(delayMs);
-        m_speedSlider->setValue(level);
-        onSpeedSliderMoved(level);
+        const int sliderValue = qBound(m_speedSlider->minimum(),
+                                        rpmToSliderValue(delayMsToRpm(delayMs)),
+                                        m_speedSlider->maximum());
+        m_speedSlider->setValue(sliderValue);
+        onSpeedSliderMoved(sliderValue);
     }
     {
         const QSignalBlocker blocker(m_speedSpinAdvanced);
@@ -404,7 +407,7 @@ void MainWindow::onReadyRead() {
                 log(QString("Не получили READY, первая строка: %1").arg(line));
             }
             setConnectedUi(true);
-            applySpeedMs(levelToDelayMs(m_speedSlider->value()), false);
+            applySpeedMs(rpmToDelayMs(sliderValueToRpm(m_speedSlider->value())), false);
         } else {
             log("< " + line);
         }

@@ -27,7 +27,7 @@ private slots:
     void toggleConnection();
     void sendDirection(const QString &command);
     void onSpeedSliderReleased();
-    void onSpeedSliderMoved(int level);
+    void onSpeedSliderMoved(int rawValue);
     void onAdvancedSpeedEdited();
     void onReadyRead();
     void onSerialError(QSerialPort::SerialPortError error);
@@ -65,7 +65,7 @@ private:
     QPushButton *m_rightBtn;
 
     QSlider *m_speedSlider;
-    QLabel *m_speedWordLabel;
+    QLabel *m_speedValueLabel;
 
     QToolButton *m_detailsToggle;
     QWidget *m_detailsPanel;
