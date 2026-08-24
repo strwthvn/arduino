@@ -38,6 +38,7 @@ private slots:
 private:
     void connectPort();
     void disconnectPort();
+    void tryAutoConnect();
     void sendCommand(const QString &command);
     void setConnectedUi(bool connected);
     void updateDirectionHighlight();

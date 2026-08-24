@@ -22,6 +22,10 @@ constexpr int kReadyTimeoutMs = 5000;
 constexpr int kSpinnerIntervalMs = 120;
 const QStringList kSpinnerFrames = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
 
+// USB VID/PID чипа CH340 на нашей плате (Arduino Nano clone) — для автообнаружения порта.
+constexpr quint16 kBoardVendorId = 0x1A86;
+constexpr quint16 kBoardProductId = 0x7523;
+
 // Уровень ползунка (1..10, "медленно"->"быстро") в задержку между полушагами, мс.
 constexpr int kSpeedLevels[10] = {15, 12, 10, 8, 6, 5, 4, 3, 2, 1};
 constexpr int kDefaultSpeedLevel = 8;  // соответствует kSpeedLevels[7] == 3, прежнее значение по умолчанию
@@ -165,21 +169,51 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
     refreshPorts();
     setConnectedUi(false);
+    tryAutoConnect();
 }
 
 void MainWindow::refreshPorts() {
     const QString current = m_portCombo->currentText();
     m_portCombo->clear();
     QStringList ports;
+    QString knownPort;
     for (const auto &info : QSerialPortInfo::availablePorts()) {
-        ports << info.portName().prepend("/dev/");
+        ports << info.portName();
+        if (knownPort.isEmpty() && info.hasVendorIdentifier() && info.hasProductIdentifier() &&
+            info.vendorIdentifier() == kBoardVendorId && info.productIdentifier() == kBoardProductId) {
+            knownPort = info.portName();
+        }
     }
     if (ports.isEmpty()) {
+#ifdef Q_OS_WIN
+        ports << "COM3";
+#else
         ports << "/dev/ttyUSB0";
+#endif
     }
     m_portCombo->addItems(ports);
-    if (ports.contains(current)) {
+    if (!knownPort.isEmpty()) {
+        m_portCombo->setCurrentText(knownPort);
+    } else if (ports.contains(current)) {
         m_portCombo->setCurrentText(current);
+    }
+}
+
+void MainWindow::tryAutoConnect() {
+    if (m_serial != nullptr) {
+        return;
+    }
+    bool found = false;
+    for (const auto &info : QSerialPortInfo::availablePorts()) {
+        if (info.hasVendorIdentifier() && info.hasProductIdentifier() &&
+            info.vendorIdentifier() == kBoardVendorId && info.productIdentifier() == kBoardProductId) {
+            found = true;
+            break;
+        }
+    }
+    if (found) {
+        log("Плата обнаружена автоматически, подключаюсь...");
+        connectPort();
     }
 }
 
