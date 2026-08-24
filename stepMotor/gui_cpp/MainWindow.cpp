@@ -2,6 +2,7 @@
 
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -9,7 +10,6 @@
 #include <QPushButton>
 #include <QSerialPortInfo>
 #include <QShortcut>
-#include <QSlider>
 #include <QSpinBox>
 #include <QTimer>
 #include <QToolButton>
@@ -31,7 +31,6 @@ constexpr int kStepsPerRevolution = 4096;
 constexpr double kMinRpm = 1.0;
 constexpr double kMaxRpm = 14.65;  // соответствует минимальной задержке прошивки в 1 мс/полушаг
 constexpr int kDefaultDelayMs = 3;
-constexpr double kRpmSliderScale = 100.0;  // ползунок хранит об/мин * 100 (сотые доли)
 
 int rpmToDelayMs(double rpm) {
     const double clamped = qBound(kMinRpm, rpm, kMaxRpm);
@@ -41,14 +40,6 @@ int rpmToDelayMs(double rpm) {
 
 double delayMsToRpm(int delayMs) {
     return 60000.0 / (qMax(1, delayMs) * static_cast<double>(kStepsPerRevolution));
-}
-
-int rpmToSliderValue(double rpm) {
-    return qRound(rpm * kRpmSliderScale);
-}
-
-double sliderValueToRpm(int value) {
-    return value / kRpmSliderScale;
 }
 }  // namespace
 
@@ -117,28 +108,19 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             [this] { sendDirection("STOP"); });
 
     auto *speedBox = new QGroupBox("Скорость", central);
-    auto *speedLayout = new QVBoxLayout(speedBox);
-    m_speedValueLabel = new QLabel(speedBox);
-    m_speedValueLabel->setAlignment(Qt::AlignCenter);
-    m_speedSlider = new QSlider(Qt::Horizontal, speedBox);
-    m_speedSlider->setRange(rpmToSliderValue(kMinRpm), rpmToSliderValue(kMaxRpm));
-    const int defaultSliderValue = qBound(m_speedSlider->minimum(),
-                                           rpmToSliderValue(delayMsToRpm(kDefaultDelayMs)),
-                                           m_speedSlider->maximum());
-    m_speedSlider->setValue(defaultSliderValue);
-    m_speedSlider->setTickPosition(QSlider::TicksBelow);
-    m_speedSlider->setTickInterval(rpmToSliderValue(1.0) - rpmToSliderValue(0.0));  // риска раз в 1 об/мин
-    connect(m_speedSlider, &QSlider::valueChanged, this, &MainWindow::onSpeedSliderMoved);
-    connect(m_speedSlider, &QSlider::sliderReleased, this, &MainWindow::onSpeedSliderReleased);
-    auto *speedEndsRow = new QHBoxLayout();
-    speedEndsRow->addWidget(new QLabel(QString("%1 об/мин").arg(kMinRpm, 0, 'f', 2), speedBox));
-    speedEndsRow->addStretch(1);
-    speedEndsRow->addWidget(new QLabel(QString("%1 об/мин").arg(kMaxRpm, 0, 'f', 2), speedBox));
-    speedLayout->addWidget(m_speedValueLabel);
-    speedLayout->addWidget(m_speedSlider);
-    speedLayout->addLayout(speedEndsRow);
+    auto *speedLayout = new QHBoxLayout(speedBox);
+    speedLayout->addWidget(new QLabel("Обороты в минуту:", speedBox));
+    m_speedRpmEdit = new QDoubleSpinBox(speedBox);
+    m_speedRpmEdit->setRange(kMinRpm, kMaxRpm);
+    m_speedRpmEdit->setDecimals(2);
+    m_speedRpmEdit->setSingleStep(0.1);
+    m_speedRpmEdit->setSuffix(" об/мин");
+    m_speedRpmEdit->setValue(delayMsToRpm(kDefaultDelayMs));
+    connect(m_speedRpmEdit, &QDoubleSpinBox::editingFinished, this, &MainWindow::onRpmSpeedEdited);
+    speedLayout->addWidget(m_speedRpmEdit, 1);
+    speedLayout->addWidget(new QLabel(
+        QString("(от %1 до %2)").arg(kMinRpm, 0, 'f', 2).arg(kMaxRpm, 0, 'f', 2), speedBox));
     layout->addWidget(speedBox);
-    onSpeedSliderMoved(defaultSliderValue);
 
     m_detailsToggle = new QToolButton(central);
     m_detailsToggle->setText("Подробности");
@@ -166,7 +148,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     m_detailsPanel->setVisible(false);
     layout->addWidget(m_detailsPanel, 1);
 
-    m_controlWidgets = {m_leftBtn, m_stopBtn, m_rightBtn, m_speedSlider, m_speedSpinAdvanced};
+    m_controlWidgets = {m_leftBtn, m_stopBtn, m_rightBtn, m_speedRpmEdit, m_speedSpinAdvanced};
 
     refreshPorts();
     setConnectedUi(false);
@@ -285,7 +267,7 @@ void MainWindow::onReadyTimeout() {
         m_statusLabel->setText(QString("Подключено: %1 (нет READY)").arg(m_serial->portName()));
         log("Не получили READY от платы за 5 секунд, включаю управление принудительно");
         setConnectedUi(true);
-        applySpeedMs(rpmToDelayMs(sliderValueToRpm(m_speedSlider->value())), false);
+        applySpeedMs(rpmToDelayMs(m_speedRpmEdit->value()), false);
     }
 }
 
@@ -345,26 +327,18 @@ void MainWindow::onSpinnerTick() {
     ++m_spinnerFrame;
 }
 
-void MainWindow::onSpeedSliderMoved(int rawValue) {
-    m_speedValueLabel->setText(QString("%1 об/мин").arg(sliderValueToRpm(rawValue), 0, 'f', 2));
-}
-
-void MainWindow::onSpeedSliderReleased() {
-    applySpeedMs(rpmToDelayMs(sliderValueToRpm(m_speedSlider->value())), false);
+void MainWindow::onRpmSpeedEdited() {
+    applySpeedMs(rpmToDelayMs(m_speedRpmEdit->value()), false);
 }
 
 void MainWindow::onAdvancedSpeedEdited() {
     applySpeedMs(m_speedSpinAdvanced->value(), true);
 }
 
-void MainWindow::applySpeedMs(int delayMs, bool syncSlider) {
-    if (syncSlider) {
-        const QSignalBlocker blocker(m_speedSlider);
-        const int sliderValue = qBound(m_speedSlider->minimum(),
-                                        rpmToSliderValue(delayMsToRpm(delayMs)),
-                                        m_speedSlider->maximum());
-        m_speedSlider->setValue(sliderValue);
-        onSpeedSliderMoved(sliderValue);
+void MainWindow::applySpeedMs(int delayMs, bool syncRpmField) {
+    if (syncRpmField) {
+        const QSignalBlocker blocker(m_speedRpmEdit);
+        m_speedRpmEdit->setValue(delayMsToRpm(delayMs));
     }
     {
         const QSignalBlocker blocker(m_speedSpinAdvanced);
@@ -407,7 +381,7 @@ void MainWindow::onReadyRead() {
                 log(QString("Не получили READY, первая строка: %1").arg(line));
             }
             setConnectedUi(true);
-            applySpeedMs(rpmToDelayMs(sliderValueToRpm(m_speedSlider->value())), false);
+            applySpeedMs(rpmToDelayMs(m_speedRpmEdit->value()), false);
         } else {
             log("< " + line);
         }

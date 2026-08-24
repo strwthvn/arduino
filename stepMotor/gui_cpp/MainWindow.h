@@ -8,7 +8,7 @@ class QComboBox;
 class QPushButton;
 class QLabel;
 class QSpinBox;
-class QSlider;
+class QDoubleSpinBox;
 class QToolButton;
 class QPlainTextEdit;
 class QTimer;
@@ -26,8 +26,7 @@ private slots:
     void refreshPorts();
     void toggleConnection();
     void sendDirection(const QString &command);
-    void onSpeedSliderReleased();
-    void onSpeedSliderMoved(int rawValue);
+    void onRpmSpeedEdited();
     void onAdvancedSpeedEdited();
     void onReadyRead();
     void onSerialError(QSerialPort::SerialPortError error);
@@ -42,7 +41,7 @@ private:
     void sendCommand(const QString &command);
     void setConnectedUi(bool connected);
     void updateDirectionHighlight();
-    void applySpeedMs(int delayMs, bool syncSlider);
+    void applySpeedMs(int delayMs, bool syncRpmField);
     void setStatusDot(const QString &color);
     void log(const QString &text);
 
@@ -64,8 +63,7 @@ private:
     QPushButton *m_stopBtn;
     QPushButton *m_rightBtn;
 
-    QSlider *m_speedSlider;
-    QLabel *m_speedValueLabel;
+    QDoubleSpinBox *m_speedRpmEdit;
 
     QToolButton *m_detailsToggle;
     QWidget *m_detailsPanel;
